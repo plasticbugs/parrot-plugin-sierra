@@ -87,6 +87,9 @@ SciEngine::SciEngine(OSystem *syst, const ADGameDescription *desc, SciGameId gam
 	_features = 0;
 	_resMan = 0;
 	_gamestate = 0;
+#ifdef PARROTCART
+	_gfxPorts = 0;          // (the cart looks at its windows before initGraphics)
+#endif
 	_kernel = 0;
 	_vocabulary = 0;
 	_vocabularyLanguage = 1; // we load english vocabulary on startup

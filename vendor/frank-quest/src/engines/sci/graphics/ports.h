@@ -114,6 +114,22 @@ public:
 
 	virtual void saveLoadWithSerializer(Common::Serializer &ser);
 
+#ifdef PARROTCART
+	// the cart: the topmost window drawn (a text box or dialog), its area on the screen
+	bool cartTopWindow(Common::Rect &r) const {
+		bool found = false;
+		for (PortList::const_iterator it = _windowList.begin(); it != _windowList.end(); ++it) {
+			const Port *p = *it;
+			if (!p->isWindow() || p == _picWind) continue;
+			const Window *w = static_cast<const Window *>(p);
+			if (!w->bDrawn) continue;
+			r = w->restoreRect.isEmpty() ? w->dims : w->restoreRect;
+			found = true;
+		}
+		return found;
+	}
+#endif
+
 private:
 	/** The list of open 'windows' (and ports), in visual order. */
 	PortList _windowList;

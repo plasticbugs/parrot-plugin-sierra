@@ -52,8 +52,14 @@ static void mark(uint32_t a, uint32_t n) {
     for (uint32_t blk = a >> 6; blk <= (a + n - 1) >> 6; blk++) vdp.dirty[blk >> 5] |= 1u << (blk & 31);
 }
 
+// The 1:1 view (screen_view): 256 x 192 of the picture's 320 x 200, unscaled
+static bool view_on;
+static int view_x, view_y;
+
 static void make_ymap(void) {
-    if (layout == SCR_LAYOUT_ROWS) {
+    if (view_on) {
+        for (int o = 0; o < 192; o++) ymap[o] = (uint8_t)(view_y + o);
+    } else if (layout == SCR_LAYOUT_ROWS) {
         int o = 0;
         for (int y = 0; y < SCR_H && o < 192; y++)
             if (y / 8 != drop) ymap[o++] = (uint8_t)y;
@@ -184,6 +190,10 @@ static SCR_HOT void convert_line(const uint8_t *src, int oy) {
     if (text_mode || (overlay_rows >> (oy >> 3) & 1)) return;
     uint8_t line[256];
     uint8_t t[SCR_W];
+    if (view_on) {
+        for (int x = 0; x < 256; x++) line[x] = pal_tms[src[view_x + x]];
+        goto encode;
+    }
     for (int x = 0; x < SCR_W; x++) t[x] = pal_tms[src[x]];
     memset(line, 1, SCR_X0);
     memset(line + SCR_X0 + SCR_OUT_W, 1, 256 - SCR_X0 - SCR_OUT_W);
@@ -195,6 +205,7 @@ static SCR_HOT void convert_line(const uint8_t *src, int oy) {
         o[2] = s[3];
         o += 3;
     }
+encode:;
     const int row = oy >> 3, l = oy & 7;
     bool changed = false;
     for (int cx = 0; cx < 32; cx++) {
@@ -293,7 +304,23 @@ void screen_cursor(const uint8_t *px, int w, int h, int hot_x, int hot_y, uint8_
     mark(SPAT, sizeof cur_pat);
 }
 
-int screen_x(int x) { return SCR_X0 + x * 3 / 4; }
+void screen_view(bool on, int x, int y) {
+    if (x < 0) x = 0;
+    if (x > SCR_W - 256) x = SCR_W - 256;
+    if (y < 0) y = 0;
+    if (y > SCR_H - 192) y = SCR_H - 192;
+    if (on == view_on && (!on || (x == view_x && y == view_y))) return;
+    view_on = on;
+    view_x = x;
+    view_y = y;
+    make_ymap();                                // (every line converted again)
+}
+
+bool screen_view_on(void) { return view_on; }
+int screen_view_x(void) { return view_x; }
+int screen_view_y(void) { return view_y; }
+
+int screen_x(int x) { return view_on ? x - view_x : SCR_X0 + x * 3 / 4; }
 int screen_y(int y) {
     if (y < 0) return 0;
     if (y >= SCR_H) y = SCR_H - 1;
@@ -301,6 +328,11 @@ int screen_y(int y) {
     return yback[y] < 0 ? 0 : yback[y];
 }
 int screen_src_x(int sx) {
+    if (view_on) {
+        if (sx < 0) sx = 0;
+        if (sx > 255) sx = 255;
+        return sx + view_x;
+    }
     sx -= SCR_X0;
     if (sx < 0) sx = 0;
     if (sx >= SCR_OUT_W) sx = SCR_OUT_W - 1;
@@ -321,8 +353,10 @@ void screen_pointer(int x, int y, bool shown) {
 static void place_pointer(void) {
     uint8_t sat[12];
     int n = 0;
-    if (ptr_shown && cur_have) {
-        const int sx = screen_x(ptr_x) - cur_hx, sy = screen_y(ptr_y) - cur_hy;
+    const int hx = view_on ? cur_hx : cur_hx * 3 / 4;     // (the picture's hot spot: 3/4 wide in the whole view)
+    const int px = screen_x(ptr_x) - hx;
+    if (ptr_shown && cur_have && px >= -16 && px <= 255) {      // (outside the 1:1 view: hidden)
+        const int sx = px, sy = screen_y(ptr_y) - cur_hy;
         const int ex = sx < 0 ? 0x80 : 0, x = sx < 0 ? sx + 32 : sx > 255 ? 255 : sx;
         const uint8_t y = (uint8_t)(sy - 1);
         // sprite 0 the dark pixels (black) over sprite 1 the light (white)
@@ -406,4 +440,120 @@ void screen_overlay_off(void) {
     for (int oy = 0; oy < 192; oy++)
         if (overlay_rows >> (oy >> 3) & 1) src_dirty[ymap[oy] >> 5] |= 1u << (ymap[oy] & 31);
     overlay_rows = 0;
+}
+
+// ---- lists with samples: back to back (the kit's examples/samples) --------------------
+// While a game's digital sound plays (a computer has the music), each list
+// holds SCR_PCM_N samples, evenly spaced, with runs of the picture between
+// them to fill the time, and is a little longer than a TV frame: the
+// console goes from one straight into the next, so a list's length is the
+// sample clock (about 5,930 a second). Such a list starts anywhere in the
+// frame, so its blank part is empty and every video write is in its second
+// part, at 31 cycles a byte; and the console may run it twice, which it
+// survives (the bytes are what the console should hold). Registers aren't
+// sent in these lists. After the last one, screen_list_quiet's short list
+// puts the console back in step with the vertical blank.
+#define PCM_RUN_T(n)    (106u + 31u * (n))
+#define PCM_PSG_T(n)    (75u + 52u * (n))
+#define PCM_END_T       54u             // the blank part's end
+#define PCM_LIST_END_T  52u
+#define PCM_LIST_T      SCR_PCM_LIST_T  // commands by gbkernel.asm's costs: over 59,277 + the sound bytes (307) + 100
+#define PCM_PARK        7
+
+static uint8_t *pcm_out;
+static size_t pcm_len;
+static uint32_t pcm_cost, pcm_refresh, pcm_block;
+
+static void pcm_run(uint32_t a, uint32_t n, const uint8_t *src) {
+    pcm_out[pcm_len++] = 1;
+    pcm_out[pcm_len++] = (uint8_t)a;
+    pcm_out[pcm_len++] = (uint8_t)(a >> 8 | 0x40);
+    pcm_out[pcm_len++] = (uint8_t)n;
+    memcpy(pcm_out + pcm_len, src + a, n);
+    if (src != mirror.vram) memcpy(mirror.vram + a, src + a, n);   // the console has it once this list has run
+    pcm_len += n;
+    pcm_cost += PCM_RUN_T(n);
+}
+
+// the next byte the console doesn't have yet (the mirror's pending blocks), or -1
+static int32_t pcm_next_diff(void) {
+    for (int k = 0; k < 256; k++) {
+        const uint32_t b = (pcm_block + (uint32_t)k) & 255;
+        if (!(mirror.pending[b >> 5] >> (b & 31) & 1)) continue;
+        const uint32_t a = b * 64;
+        for (uint32_t i = 0; i < 64; i++)
+            if (vdp.vram[a + i] != mirror.vram[a + i]) {
+                pcm_block = b;
+                return (int32_t)(a + i);
+            }
+        mirror.pending[b >> 5] &= ~(1u << (b & 31));
+    }
+    return -1;
+}
+
+// runs until `until`: the picture's changes, or else bytes the console has (sent again: they heal a misread one)
+static SCR_HOT void pcm_fill(uint32_t until) {
+    while (pcm_cost + PCM_RUN_T(1) <= until) {
+        uint32_t n = (until - pcm_cost - PCM_RUN_T(0)) / 31;
+        if (n > 255) n = 255;
+        const int32_t d = pcm_next_diff();
+        if (d >= 0) {
+            if ((uint32_t)d + n > 0x4000) n = 0x4000 - (uint32_t)d;
+            pcm_run((uint32_t)d, n, vdp.vram);
+        } else {
+            const uint32_t a = pcm_refresh;
+            if (a + n > 0x4000) n = 0x4000 - a;
+            pcm_run(a, n, mirror.vram);
+            pcm_refresh = (a + n) & 0x3FFF;
+        }
+    }
+}
+
+size_t screen_list_pcm(const uint8_t *samples, int nb, uint8_t *list) {
+    feed();
+    place_pointer();
+    uint32_t dirty[8] = {0};
+    tms_take_dirty(&vdp, dirty);
+    for (int i = 0; i < 8; i++) mirror.pending[i] |= dirty[i];
+    pcm_out = list;
+    pcm_len = 0;
+    pcm_cost = 0;
+    list[pcm_len++] = 0;                        // the blank part: empty
+    pcm_cost += PCM_END_T;
+    const uint32_t step = (PCM_LIST_T - PCM_END_T - PCM_PSG_T(nb + PCM_PARK) - PCM_LIST_END_T) / (SCR_PCM_N - 1);
+    for (int k = 0; k < SCR_PCM_N; k++) {
+        pcm_fill(PCM_END_T + (uint32_t)k * step);
+        const int n = nb + (k == 0 ? PCM_PARK : 0);
+        list[pcm_len++] = 2;
+        list[pcm_len++] = (uint8_t)n;
+        memcpy(list + pcm_len, samples + k * nb, (size_t)nb);
+        pcm_len += (size_t)nb;
+        if (k == 0) {
+            // once a list: the tones parked at a period of 1, the noise off
+            static const uint8_t park[PCM_PARK] = {0x81, 0x00, 0xA1, 0x00, 0xC1, 0x00, 0xFF};
+            memcpy(list + pcm_len, park, PCM_PARK);
+            pcm_len += PCM_PARK;
+        }
+        pcm_cost += PCM_PSG_T((uint32_t)n);
+    }
+    pcm_fill(PCM_LIST_T - PCM_LIST_END_T);
+    list[pcm_len++] = 0;
+    uint32_t left = 0;                          // what is still to go (feed() waits on it)
+    for (uint32_t b = 0; b < 256; b++) {
+        if (!(mirror.pending[b >> 5] >> (b & 31) & 1)) continue;
+        for (uint32_t i = 0; i < 64; i++) left += vdp.vram[b * 64 + i] != mirror.vram[b * 64 + i];
+    }
+    mirror.backlog = left;
+    return pcm_len;
+}
+
+size_t screen_list_quiet(const uint8_t *psg, int npsg, uint8_t *list) {
+    size_t n = 0;
+    list[n++] = 0;                              // the blank part: empty (this list starts where the last ended)
+    list[n++] = 2;
+    list[n++] = (uint8_t)npsg;
+    memcpy(list + n, psg, (size_t)npsg);
+    n += (size_t)npsg;
+    list[n++] = 0;
+    return n;
 }

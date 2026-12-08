@@ -825,7 +825,11 @@ byte *SegManager::allocDynmem(int size, const char *descr, reg_t *addr) {
 	if (size == 0)
 		d._buf = NULL;
 	else
+#ifdef PARROTCART
+		d._buf = (byte *)calloc(size, 1);   // zeroed: the save directory's string in the system strings is read before it's set (kValidPath)
+#else
 		d._buf = (byte *)malloc(size);
+#endif
 
 	d._description = descr;
 

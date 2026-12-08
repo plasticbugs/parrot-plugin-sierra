@@ -128,11 +128,17 @@ private:
 };
 
 MidiPlayer_Midi::MidiPlayer_Midi(SciVersion version) : MidiPlayer(version), _playSwitch(true), _masterVolume(15), _isMt32(false), _hasReverb(false), _useMT32Track(true) {
+#ifdef PARROTCART
+	// the cart: a computer on its USB port, with an MT-32 (Parrot Cart MIDI)
+	_driver = cartMidiOutDriver();
+	_isMt32 = true;
+#else
 	MidiDriver::DeviceHandle dev = MidiDriver::detectDevice(MDT_MIDI);
 	_driver = MidiDriver::createMidi(dev);
 
 	if (MidiDriver::getMusicType(dev) == MT_MT32 || ConfMan.getBool("native_mt32"))
 		_isMt32 = true;
+#endif
 
 	_sysExBuf[0] = 0x41;
 	_sysExBuf[1] = 0x10;
@@ -921,6 +927,15 @@ int MidiPlayer_Midi::open(ResourceManager *resMan) {
 		warning("Failed to open MIDI driver");
 		return retval;
 	}
+#ifdef PARROTCART
+	// a game with General MIDI music and none for the MT-32 (no MT-32 patch,
+	// a GM one): its GM tracks
+	if (getSciVersion() >= SCI_VERSION_1_EARLY && !resMan->findResource(ResourceId(kResourceTypePatch, 1), 0) &&
+	    resMan->findResource(ResourceId(kResourceTypePatch, 4), 0)) {
+		_isMt32 = false;
+		_useMT32Track = false;
+	}
+#endif
 
 	// By default use no mapping
 	for (uint i = 0; i < 128; i++) {

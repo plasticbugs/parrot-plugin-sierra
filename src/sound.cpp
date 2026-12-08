@@ -20,7 +20,10 @@
 #include "sound.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
+
+#include "pico/stdlib.h"
 
 extern "C" {
 #include "chip.h"
@@ -28,8 +31,27 @@ extern "C" {
 }
 
 // A computer on the cart's USB port (the mode is chosen before the engine
-// starts): SCI's music goes to it as MIDI too
+// starts): SCI's music goes to it as MIDI, for an MT-32 there, instead of
+// to the PSG, which then plays the digital sound (cart.cpp)
 static bool midi_out(void) { return cvusb_mode() == CVUSB_DEVICE; }
+bool cartsound_midi(void) { return midi_out(); }
+
+// MIDI bytes to the computer: its queue (CVUSB_MIDI_OUT_QUEUE) takes an
+// MT-32 set-up's SysEx; when it's full, a while for the computer to take some
+static uint32_t midi_waits, midi_lost;
+static void midi_send(const uint8_t *m, uint32_t n) {
+	if (cvusb_midi_send(m, n)) return;
+	midi_waits++;
+	const uint32_t t0 = time_us_32();
+	while (!cvusb_midi_send(m, n)) {
+		if (time_us_32() - t0 > 100000) {   // (no computer taking it)
+			midi_lost++;
+			return;
+		}
+		cvusb_task();
+	}
+}
+uint32_t cartsound_midi_lost(void) { return midi_lost; }
 
 #include "common/scummsys.h"
 #include "common/system.h"
@@ -216,7 +238,18 @@ static uint8 attOf[256];        // a level (0-255, as heard) as the chip's atten
 
 class CartPsgDriver : public MidiDriver {
 public:
-	bool _midiOut = false;              // also to the computer (midi_out())
+	bool _midiOut = false;              // to the computer (midi_out())
+	bool _psgOff = false;               // and not to the PSG
+	void sysEx(const byte *msg, uint16 len) {
+		if (!_midiOut) return;
+		uint8_t *b = (uint8_t *)malloc(len + 2u);
+		if (!b) return;
+		b[0] = 0xF0;
+		memcpy(b + 1, msg, len);
+		b[len + 1] = 0xF7;
+		midi_send(b, len + 2u);
+		free(b);
+	}
 	CartPsgDriver() {
 		for (int i = 0; i < 256; i++) {
 			if (!i) {
@@ -267,8 +300,9 @@ public:
 		const uint8 st = b & 0xF0, ch = b & 15, a = (b >> 8) & 0x7F, v = (b >> 16) & 0x7F;
 		if (_midiOut && st >= 0x80 && st < 0xF0) {
 			const uint8_t m[3] = {(uint8_t)b, a, v};
-			cvusb_midi_send(m, st == 0xC0 || st == 0xD0 ? 2 : 3);
+			midi_send(m, st == 0xC0 || st == 0xD0 ? 2 : 3);
 		}
+		if (_psgOff) return;
 		switch (st) {
 		case 0x80:
 			noteOff(ch, a);
@@ -398,15 +432,10 @@ private:
 
 class MidiPlayer_Cart : public MidiPlayer {
 public:
-	MidiPlayer_Cart(SciVersion version) : MidiPlayer(version), _gm(midi_out() && version >= SCI_VERSION_1_EARLY) {
-		CartPsgDriver *d = new CartPsgDriver();
-		d->_midiOut = midi_out();
-		_driver = d;
-	}
+	MidiPlayer_Cart(SciVersion version) : MidiPlayer(version) { _driver = new CartPsgDriver(); }
 	~MidiPlayer_Cart() { delete _driver; }
 	int open(ResourceManager *) { return _driver->open(); }
 	byte getPlayId() const {
-		if (_gm) return 0x07;           // a computer: the General MIDI part (the PSG plays it too)
 		switch (_version) {
 		case SCI_VERSION_0_EARLY: return 0x02;
 		case SCI_VERSION_0_LATE: return 0x10;
@@ -417,16 +446,34 @@ public:
 	bool hasRhythmChannel() const { return true; }
 	void setVolume(byte volume) { _driver->property(MIDI_PROP_MASTER_VOLUME, volume); }
 	int getVolume() { return _driver->property(MIDI_PROP_MASTER_VOLUME, 0xFFFF); }
-
-private:
-	const bool _gm;
 };
 
-MidiPlayer *MidiPlayer_Cart_create(SciVersion version) { return new MidiPlayer_Cart(version); }
+// The tracks a song without one for the player is played from, in this
+// order: for the PSG, another device's notes; for an MT-32, none (the song
+// plays its digital track, if it has one, or nothing, as on a PC)
+static const byte psgTracks[] = {0x13, 0x00, 0x0C, 0x07, 0x12, 0xFF};
+static const byte noTracks[] = {0xFF};
+extern const byte *g_cartTracks;
+const byte *g_cartTracks = psgTracks;
 
-// the tracks a song without a PCjr/Tandy track is played from, in this order
-extern const byte g_cartTrackFallback[];
-const byte g_cartTrackFallback[] = {0x13, 0x00, 0x0C, 0x07, 0x12, 0xFF};
+// a computer on the USB port: ScummVM's own MT-32 player (drivers/midi.cpp:
+// the game's MT-32 tracks, its timbres and patches sent as SysEx, and its
+// message on the MT-32's display), through cartMidiOutDriver; else the PSG
+MidiPlayer *MidiPlayer_Cart_create(SciVersion version) {
+	if (midi_out()) {
+		g_cartTracks = noTracks;
+		return MidiPlayer_Midi_create(version);
+	}
+	g_cartTracks = psgTracks;
+	return new MidiPlayer_Cart(version);
+}
+
+MidiDriver *cartMidiOutDriver() {
+	CartPsgDriver *d = new CartPsgDriver();
+	d->_midiOut = true;
+	d->_psgOff = true;
+	return d;
+}
 
 } // namespace Sci
 

@@ -57,6 +57,7 @@ extern "C" {
 }
 #include "saves.h"
 #include "sound.h"
+#include "speechdac.h"
 
 #include "common/scummsys.h"
 #include "common/system.h"
@@ -76,6 +77,10 @@ extern "C" {
 #include "engines/metaengine.h"
 #include "agi/agi.h"
 #include "sci/sci.h"
+#include "sci/engine/kernel.h"
+#include "sci/engine/selector.h"
+#include "sci/engine/state.h"
+#include "sci/graphics/ports.h"
 
 #define WATCHDOG_MS  8000           // a hang reboots into the menu
 #define MIX_RATE     8000           // the mixer runs (a digital effect's end is the game's to wait for); its output isn't heard
@@ -105,8 +110,60 @@ static void publish(void) {
 	if (list_pending && cvf_publish(list, list_len)) list_pending = false;
 }
 
+// ---- the digital sound (a computer has the music): the mixer's output as
+// samples on the PSG, three tones parked as a DAC (speechdac.h, from the
+// SCUMM plugin), in lists that run back to back (screen.c) while it plays
+#define SPEECH_LEAD_MS 200              // the DAC this far behind the mixer: the engine may keep core 0 a while
+static bool midi_on;                    // a computer on the USB port: the music is its, the PSG the samples'
+static sdac_t dac;
+static uint8_t pcm_bytes[SCR_PCM_N * SDAC_MAX_B];
+static bool last_pcm;                   // the last list had samples
+static uint32_t pcm_lists, late_pcm;
+static uint32_t mix_rate = 8000;        // the mixer's (11,025 with a computer: the samples are heard)
+static uint64_t mix_start, mix_made;
+static uint32_t mix_owed(void) {
+	if (!mix_start) return 0;
+	const uint64_t due = (time_us_64() - mix_start) * mix_rate / 1000000;
+	return due > mix_made ? (uint32_t)MIN<uint64_t>(due - mix_made, 1u << 20) : 0;
+}
+
+// core 0's own code in what tick() touches (the list, the picture, the
+// samples): tick() leaves them alone meanwhile
+static volatile int busy_lists;
+struct ListsBusy {
+	ListsBusy() { busy_lists = busy_lists + 1; __asm volatile("" ::: "memory"); }
+	~ListsBusy() { __asm volatile("" ::: "memory"); busy_lists = busy_lists - 1; }
+};
+
+static void count_late(uint32_t f) {
+	if (last_pcm && seen_frames && f - seen_frames > 1) {   // the console ran the last list again: its samples twice
+		late_pcm += f - seen_frames - 1;
+		sdac_late(&dac, (int)(f - seen_frames - 1));
+#if !(defined(PICO_ON_DEVICE) && PICO_ON_DEVICE)
+		if (getenv("SIERRA_TRACE_LATE")) fprintf(stderr, "late %u at %u ms (busy %d, pending %d)\n", f - seen_frames - 1, time_us_32() / 1000, busy_lists, list_pending);
+#endif
+	}
+	seen_frames = f;
+}
+
+static void build_list(void) {
+	if (midi_on && sdac_list(&dac, pcm_bytes, mix_owed())) {
+		list_len = screen_list_pcm(pcm_bytes, dac.tones, list);
+		last_pcm = true;
+		pcm_lists++;
+	} else {
+		uint8_t psg[CHIP_MAX_BYTES];
+		const int n = chip_bytes(psg);
+		// after samples, a short list: the console back in step with the frame
+		list_len = last_pcm ? screen_list_quiet(psg, n, list) : screen_list(psg, n, list);
+		last_pcm = false;
+	}
+	list_pending = true;
+}
+
 // the console's part: the next list when a TV frame has begun
 static bool frame_step(void) {
+	ListsBusy lb;
 	const uint32_t t = time_us_32();
 	cvf_task(t);                        // RESET: back to the menu (doesn't return)
 	watchdog_update();
@@ -115,12 +172,37 @@ static bool frame_step(void) {
 	if (list_pending) return false;
 	const uint32_t f = cvf_frames();
 	if (f == seen_frames) return false;
-	seen_frames = f;
-	uint8_t psg[CHIP_MAX_BYTES];
-	const int n = chip_bytes(psg);
-	list_len = screen_list(psg, n, list);
-	list_pending = true;
+	count_late(f);
+	build_list();
 	publish();
+	return true;
+}
+
+// While samples play, every TICK_US from a timer's interrupt: a list the
+// engine hasn't come to TICK_LATE_US after the last began gets built here,
+// from the samples the mixer made ahead (SPEECH_LEAD_MS), as the SCUMM
+// plugin does. Not while core 0's own code is in the lists (busy_lists).
+#define TICK_US      1000
+#define TICK_LATE_US 5000
+static repeating_timer_t tick_timer;
+static uint32_t tick_lists;             // lists the timer built
+static bool tick(repeating_timer_t *) {
+	static uint32_t f_seen, t_seen;
+	if (!last_pcm || busy_lists) return true;
+	publish();
+	if (list_pending) return true;
+	const uint32_t f = cvf_frames(), t = time_us_32();
+	if (f == seen_frames) return true;
+	if (f != f_seen) {
+		f_seen = f;
+		t_seen = t;
+		return true;
+	}
+	if (t - t_seen < TICK_LATE_US) return true;
+	count_late(f);
+	build_list();
+	publish();
+	tick_lists++;
 	return true;
 }
 
@@ -263,7 +345,13 @@ public:
 	void initBackend() override {
 		_eventManager = new DefaultEventManager(this);
 		_timerManager = new DefaultTimerManager();
-		_mixer = new Audio::MixerImpl(this, MIX_RATE);
+		mix_rate = midi_on ? 11025 : MIX_RATE;
+		if (midi_on) {
+			sdac_init(&dac, (int)mix_rate, 3, SPEECH_LEAD_MS);
+			dac.list_t = SCR_PCM_PERIOD_T;      // (this plugin's lists)
+			dac.step = ((uint64_t)mix_rate * dac.list_t << 32) / (3579545ull * SDAC_N);
+		}
+		_mixer = new Audio::MixerImpl(this, mix_rate);
 		_mixer->setReady(true);
 		_savefileManager = cartsaves_create(_saveDir.c_str());
 		OSystem::initBackend();
@@ -300,6 +388,7 @@ public:
 	void setPalette(const byte *c, uint start, uint num) override {
 		if (start + num > 256) num = 256 - start;
 		memcpy(_pal + start * 3, c, num * 3);
+		ListsBusy lb;
 		screen_palette(c, (int)start, (int)num);
 		if (_cursorDirty) remakeCursor();
 	}
@@ -348,7 +437,10 @@ public:
 			}
 		}
 #else
-		screen_convert(_screen);
+		{
+			ListsBusy lb;
+			screen_convert(_screen);
+		}
 #endif
 		_pictures++;
 		service();
@@ -465,6 +557,22 @@ private:
 	bool _moved = false;
 	uint32_t _usbMouseUs = 0, _heldUs = 0, _lastInputUs = 0;
 	bool _walk = true;              // the stick walks (else it moves the pointer)
+	// SCI's 1:1 view (screen_view): on by itself while a text box or dialog
+	// is up, centred on it; keypad 3 swaps it with the whole picture (coming
+	// back, it's centred and follows again), 4 and 6 move it 8 pixels (held,
+	// they repeat)
+	void view();
+	bool _viewWanted = false;       // the 1:1 view, when no box is up
+	bool _follow = true;            // it follows the walker or the pointer
+	int _viewX = 32, _viewY = 4;    // its place when it doesn't follow
+	bool _inBox = false, _boxOff = false;
+	bool _ptrShown = false;         // the pointer on the TV (input())
+	uint32_t _ptrMoves = 0, _boxMoves = 0;   // the stick's or the mouse's moves of it; when the box came
+	Common::Rect _boxRect;
+	int _boxX = 0, _boxY = 0;
+	int _panKey = -1;
+	uint32_t _panNext = 0;
+	void pan(int dx);
 	bool _sciDecided = false;
 	int _dir = 0;                   // the walking key held (0: none)
 	uint8 _usbButtons = 0;
@@ -481,7 +589,6 @@ private:
 
 	Audio::MixerImpl *_mixer = 0;
 	int16 _mixBuf[256 * 2];
-	uint64_t _mixStart = 0, _mixMade = 0;
 	uint32_t _timerLast = 0, _tickLast = 0;
 	Common::String _saveDir;
 	bool _quit = false;
@@ -501,7 +608,8 @@ private:
 
 void OSystem_Cart::remakeCursor() {
 	if (!_cw) return;
-	screen_cursor(_cursor, (int)_cw, (int)_ch, _hotX * 3 / 4, _hotY, _key);
+	ListsBusy lb;
+	screen_cursor(_cursor, (int)_cw, (int)_ch, _hotX, _hotY, _key);
 	_cursorDirty = false;
 }
 
@@ -516,10 +624,10 @@ static void update_note(uint32_t now) {
 	const unsigned per_s = (unsigned)((uint64_t)(g_cartCycles - cycles_last) * 10000000u / (now - t_last));
 	uint32_t written, failed;
 	cartsaves_counts(&written, &failed);
-	snprintf(note, sizeof note, "%s %u.%u/s %u.%uM s%uK v%u%s", engine_kind == 2 ? "SCI" : "AGI", MIN(per_s, 999u) / 10, per_s % 10,
+	snprintf(note, sizeof note, "%s %u.%u/s %u.%uM s%uK v%u%s%s", engine_kind == 2 ? "SCI" : "AGI", MIN(per_s, 999u) / 10, per_s % 10,
 	         (unsigned)(heap_used() >> 20) % 10, (unsigned)(heap_used() % 1048576 / 104858) % 10,
 	         (unsigned)MIN<uint32_t>((cvd_stack_used() + 1023) / 1024, 999u), (unsigned)MIN<uint32_t>(written, 99u),
-	         failed ? "!" : "");
+	         failed ? "!" : "", midi_on && engine_kind == 2 ? (cartsound_midi_lost() ? " M!" : " M") : "");
 	cvf_note(note);
 	t_last = now;
 	cycles_last = g_cartCycles;
@@ -535,7 +643,10 @@ void OSystem_Cart::service() {
 	if (prof_out) prof_engine += prof_now() - prof_out;
 	prof_report(now);
 #endif
-	cvf_task(now);                      // first: the engine may have been away a while (RESET: back to the menu)
+	{
+		ListsBusy lb;
+		cvf_task(now);                  // first: the engine may have been away a while (RESET: back to the menu)
+	}
 	update_note(now);
 	// SCI: once the game is set up, the stick's job: walking in the games you
 	// type into (they have a parser), the pointer in the ones you click in
@@ -548,7 +659,11 @@ void OSystem_Cart::service() {
 		const Agi::AgiGame &g = static_cast<Agi::AgiBase *>(g_engine)->_game;
 		screen_drop_row(g.lineUserInput == 24 || g.lineStatus == 24 ? (g.lineUserInput == 23 || g.lineStatus == 23 ? 22 : 23) : 24);
 	}
-	input(now);
+	{
+		ListsBusy lb;                   // (the pointer, the picker, the view: the picture's)
+		input(now);
+		if (engine_kind == 2) view();
+	}
 	// AGI's sound, 60 times a second (at most 10 behind)
 	if (!_tickLast || now - _tickLast > 10 * TICK60_US) _tickLast = now;
 	while (now - _tickLast >= TICK60_US) {
@@ -560,20 +675,126 @@ void OSystem_Cart::service() {
 		_timerLast = now;
 		static_cast<DefaultTimerManager *>(_timerManager)->handler();
 	}
-	// the mixer, at its rate: a digital effect plays out in time (unheard)
-	if (!_mixStart) _mixStart = time_us_64();
-	const uint64_t due = (time_us_64() - _mixStart) * MIX_RATE / 1000000;
-	if (due - _mixMade > MIX_RATE) _mixMade = due - MIX_RATE;
-	while (_mixMade < due) {
-		const uint n = (uint)MIN<uint64_t>(due - _mixMade, 256);
-		_mixer->mixCallback((byte *)_mixBuf, n * 4);
-		_mixMade += n;
+	// the mixer, at its rate: a digital effect plays out in time, unheard,
+	// or with a computer on the USB port, heard as samples (speechdac)
+	if (!mix_start) mix_start = time_us_64();
+	const uint64_t due = (time_us_64() - mix_start) * mix_rate / 1000000;
+	if (due - mix_made > mix_rate) mix_made = due - mix_rate;
+	if (mix_made < due) {
+		const bool voice = midi_on && engine_kind == 2 && (_mixer->hasActiveChannelOfType(Audio::Mixer::kSpeechSoundType) ||
+		                               _mixer->hasActiveChannelOfType(Audio::Mixer::kSFXSoundType));
+		while (mix_made < due) {
+			const uint n = (uint)MIN<uint64_t>(due - mix_made, 256);
+			_mixer->mixCallback((byte *)_mixBuf, n * 4);
+			if (midi_on) {
+				ListsBusy lb;
+				sdac_in(&dac, _mixBuf, (int)n, voice);
+			}
+#if !(defined(PICO_ON_DEVICE) && PICO_ON_DEVICE)
+			// the simulator: the mixer's own output, to compare (raw, stereo, 16 bits, mix_rate)
+			static FILE *mixf;
+			if (!mixf && getenv("SIERRA_MIX_RAW")) mixf = fopen(getenv("SIERRA_MIX_RAW"), "wb");
+			if (mixf) fwrite(_mixBuf, 4, n, mixf);
+#endif
+			mix_made += n;
+		}
 	}
 	frame_step();
 	in_service = false;
 #ifdef SIERRA_PROFILE
 	prof_out = prof_now();
 #endif
+}
+
+// ---- SCI's 1:1 view ------------------------------------------------------------------
+
+// v moved so that p is between v + lo and v + hi, and kept in 0..max
+static int edge(int v, int p, int lo, int hi, int max) {
+	if (p < v + lo) v = p - lo;
+	else if (p > v + hi) v = p - hi;
+	return CLIP(v, 0, max);
+}
+
+namespace Sci {
+// the game's ego (global 0, the walker), on the screen: its feet, less 20
+static void cart_ego(int &tx, int &ty) {
+	EngineState *st = g_sci->getEngineState();
+	const reg_t ego = st->variables[VAR_GLOBAL] ? st->variables[VAR_GLOBAL][0] : NULL_REG;
+	if (ego.isNull() || !st->_segMan->isObject(ego)) return;
+	GfxPorts *ports = g_sci->_gfxPorts;
+	const Common::Rect pr = ports->_picWind ? ports->_picWind->rect : Common::Rect();
+	tx = (int16)readSelectorValue(st->_segMan, ego, SELECTOR(x)) + pr.left;
+	ty = (int16)readSelectorValue(st->_segMan, ego, SELECTOR(y)) + pr.top - 20;
+}
+}
+
+void OSystem_Cart::pan(int dx) {
+	if (_inBox) {
+		_boxOff = false;
+		_boxX = CLIP(_boxX + dx, 0, SCR_W - 256);
+	} else {
+		if (!screen_view_on()) _viewWanted = true;
+		_viewX = CLIP(screen_view_x() + dx, 0, SCR_W - 256);
+		_viewY = screen_view_y();
+		_follow = false;
+	}
+}
+
+// once a TV frame: the box on screen, if any, or the view wanted
+void OSystem_Cart::view() {
+	if (!Sci::g_sci || !Sci::g_sci->_gfxPorts || !Sci::g_sci->getEngineState()) return;
+	Sci::GfxPorts *ports = Sci::g_sci->_gfxPorts;
+	Common::Rect r;
+	if (ports->cartTopWindow(r)) {
+		if (!_inBox || r != _boxRect) {
+			// a new box: centred on it, or one wider than the view from its left edge (6 pans to the rest)
+			_boxRect = r;
+			_inBox = true;
+			_boxMoves = _ptrMoves;
+			_boxOff = false;
+			_boxX = CLIP<int>(r.width() <= 256 + 16 ? (r.left + r.right) / 2 - 128 : r.left, 0, SCR_W - 256);
+			_boxY = CLIP<int>(r.height() <= 192 ? (r.top + r.bottom) / 2 - 96 : r.top, 0, SCR_H - 192);
+#if !(defined(PICO_ON_DEVICE) && PICO_ON_DEVICE)
+			if (getenv("SIERRA_TRACE_VIEW")) fprintf(stderr, "%u ms: box %d,%d-%d,%d, view at %d,%d\n", time_us_32() / 1000, r.left, r.top, r.right, r.bottom, _boxX, _boxY);
+#endif
+		}
+		if (_ptrShown && _ptrMoves != _boxMoves) {  // the pointer, moved, kept in sight (the box's buttons)
+			_boxX = edge(_boxX, _mx >> 8, 16, 240, SCR_W - 256);
+			_boxY = edge(_boxY, _my >> 8, 8, 184, SCR_H - 192);
+		}
+		screen_view(!_boxOff, _boxX, _boxY);
+		return;
+	}
+#if !(defined(PICO_ON_DEVICE) && PICO_ON_DEVICE)
+	if (_inBox && getenv("SIERRA_TRACE_VIEW")) fprintf(stderr, "%u ms: box gone\n", time_us_32() / 1000);
+#endif
+	_inBox = false;
+	if (!_viewWanted) {
+		screen_view(false, 0, 0);
+		return;
+	}
+	if (_follow && _ptrShown) {
+		// the pointer: the view pushed along as it nears an edge
+		int tx = _mx >> 8, ty = _my >> 8;
+		_viewX = edge(_viewX, tx, 16, 240, SCR_W - 256);
+		_viewY = edge(_viewY, ty, 8, 184, SCR_H - 192);
+	} else if (_follow) {
+		// the walker: the view moves when it leaves the middle half, by 32 pixels at least
+		int tx = _viewX + 128, ty = 0;
+		Sci::cart_ego(tx, ty);
+		int x = _viewX;
+		if (tx - x < 64 || tx - x > 192) x = (tx - 128) & ~7;
+		_viewX = CLIP(x, 0, SCR_W - 256);
+		_viewY = ty + 20 > SCR_H - 8 ? SCR_H - 192 : 0;     // the top (SCI's status line), unless it's in the bottom 8 lines
+#if !(defined(PICO_ON_DEVICE) && PICO_ON_DEVICE)
+		static uint32_t traced;
+		if (getenv("SIERRA_TRACE_VIEW") && time_us_32() - traced > 1000000) {
+			traced = time_us_32();
+			fprintf(stderr, "%u ms: following %d,%d, view at %d,%d\n", traced / 1000, tx, ty, _viewX, _viewY);
+		}
+#endif
+	}
+	screen_view(true, _viewX, _viewY);
 }
 
 void OSystem_Cart::drawPicker() {
@@ -652,7 +873,7 @@ void OSystem_Cart::input(uint32_t now) {
 	cvin_frame(&_in, joy, fire, kp);
 	cvin_update(&_in);
 	const uint8_t pressed = cvin_pressed(&_in), h = _in.held;
-	const int k = cvin_key(&_in);
+	int k = cvin_key(&_in);
 	uint32_t dt = _lastInputUs ? now - _lastInputUs : 0;
 	_lastInputUs = now;
 	if (dt > 50000) dt = 50000;
@@ -676,6 +897,7 @@ void OSystem_Cart::input(uint32_t now) {
 				const uint32_t speed = 60 + MIN<uint32_t>(_heldUs, 500000) * 180 / 500000;
 				const int32 step = (int32)(speed * 256 * dt / 1000000);
 				_mx = CLIP<int32>(_mx + dx * step, 0, (SCR_W - 1) << 8);
+				_ptrMoves++;
 				_my = CLIP<int32>(_my + dy * step, 0, (SCR_H - 1) << 8);
 				_moved = true;
 			} else {
@@ -688,6 +910,30 @@ void OSystem_Cart::input(uint32_t now) {
 			if (up & CVIN_FIRE_L) push(Common::EVENT_LBUTTONUP);
 			if (up & CVIN_FIRE_R) push(Common::EVENT_RBUTTONUP);
 			was = h;
+		}
+		// SCI: the 1:1 view's keys (3 is F2 in AGI games)
+		if (engine_kind == 2 && (k == 3 || k == 4 || k == 6)) {
+			if (k == 3) {
+				if (_inBox) {
+					_boxOff = !_boxOff;
+					if (!_boxOff) _inBox = false;   // (centred on the box again)
+				} else {
+					_viewWanted = !_viewWanted;
+					_follow = true;
+				}
+			} else {
+				pan(k == 4 ? -8 : 8);
+				_panKey = k;
+				_panNext = now + REPEAT_US;
+			}
+			k = -1;
+		}
+		if (_panKey >= 0) {
+			if (_in.console_key != _panKey) _panKey = -1;
+			else if ((int32_t)(now - _panNext) >= 0) {
+				pan(_panKey == 4 ? -8 : 8);
+				_panNext = now + REPEAT_EVERY;
+			}
 		}
 		switch (k) {
 		case 0:
@@ -719,6 +965,7 @@ void OSystem_Cart::input(uint32_t now) {
 	if (cvusb_mouse(&m)) {
 		if (m.dx || m.dy) {
 			_mx = CLIP<int32>(_mx + m.dx * MOUSE_SCALE, 0, (SCR_W - 1) << 8);
+			_ptrMoves++;
 			_my = CLIP<int32>(_my + m.dy * MOUSE_SCALE, 0, (SCR_H - 1) << 8);
 			_moved = true;
 			_usbMouseUs = now ? now : 1;
@@ -741,6 +988,7 @@ void OSystem_Cart::input(uint32_t now) {
 	// it (or a USB mouse moved in the last 5 seconds)
 	const bool show = _mouseVisible && (!_walk || (_usbMouseUs && now - _usbMouseUs < 5000000));
 	screen_pointer(_mx >> 8, _my >> 8, show);
+	_ptrShown = show;
 }
 
 bool OSystem_Cart::pollEvent(Common::Event &event) {
@@ -772,7 +1020,7 @@ static void conf_setup(const GameDescriptor &g) {
 	ConfMan.setInt("sfx_volume", 192);
 	ConfMan.setInt("speech_volume", 192);
 	ConfMan.setBool("mute", false);
-	ConfMan.setBool("speech_mute", false);
+	ConfMan.setBool("speech_mute", !midi_on);      // the voice only as samples, with a computer for the music
 	ConfMan.setBool("sfx_mute", false);
 	ConfMan.setBool("music_mute", false);
 	ConfMan.setInt("autosave_period", 0);
@@ -789,7 +1037,7 @@ static void conf_setup(const GameDescriptor &g) {
 	ConfMan.setBool("originalsaveload", true);
 	ConfMan.setBool("copy_protection", false);
 	// SCI
-	ConfMan.setBool("prefer_digitalsfx", false);
+	ConfMan.setBool("prefer_digitalsfx", midi_on); // with a computer: the digital effects, as samples
 	ConfMan.setBool("enable_black_lined_video", false);
 	ConfMan.setBool("windows_cursors", false);
 	ConfMan.setBool("silver_cursors", false);
@@ -911,6 +1159,8 @@ int main(void) {
 		}
 	}
 	message("STARTING", "LOADING THE GAME", nullptr);
+	midi_on = cartsound_midi();
+	if (midi_on) add_repeating_timer_us(-TICK_US, tick, NULL, &tick_timer);
 	watchdog_enable(WATCHDOG_MS, true);
 	run_on_engine_stack();
 }

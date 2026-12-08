@@ -27,9 +27,13 @@ Most are marked `PARROTCART` (the plugin's build defines it):
 | `src/engines/agi/saveload.cpp` | a save's 31-byte description is copied into a buffer first: the original read past the end of a shorter string |
 | `src/engines/agi/cycle.cpp` | counts game cycles (`g_cartCycles`) for the plugin's note |
 | `src/engines/sci/engine/kmisc.cpp` | counts game cycles in `kGameIsRestarting` (once per cycle) |
-| `src/engines/sci/sound/music.cpp` | the music driver is the cart's (`MidiPlayer_Cart_create`) |
-| `src/engines/sci/sound/drivers/mididriver.h` | declares `MidiPlayer_Cart_create` |
-| `src/engines/sci/resource_audio.cpp` | a song with no track for the PSG plays another device's track (`g_cartTrackFallback`), never a digital one |
+| `src/engines/sci/sound/music.cpp` | the music driver is the cart's (`MidiPlayer_Cart_create`: the PSG, or with a computer on the USB port ScummVM's MT-32 player) |
+| `src/engines/sci/sound/drivers/mididriver.h` | declares `MidiPlayer_Cart_create` and `cartMidiOutDriver` |
+| `src/engines/sci/sound/drivers/midi.cpp` | the MT-32 player sends to the cart's MIDI out (`cartMidiOutDriver`), always as an MT-32; a game with a General MIDI patch (4) and no MT-32 one (1) plays its General MIDI tracks |
+| `src/engines/sci/resource_audio.cpp` | a song with no track for the PSG plays another device's track (`g_cartTracks`; none for the MT-32), never a digital one |
+| `src/engines/sci/graphics/ports.h` | `cartTopWindow`: the topmost window drawn, for the plugin's full-size view of text boxes |
+| `src/engines/sci/sci.cpp` | `_gfxPorts` starts as null: the plugin looks for windows before the graphics are set up |
+| `src/engines/sci/engine/seg_manager.cpp` | dynamic memory starts zeroed: the save directory's string was read before it was set (`kValidPath`), past its end |
 | `src/engines/sci/resource.cpp`, `src/engines/sci/sound/soundcmd.cpp`, `src/engines/sci/engine/kgraphics.cpp` | FRANK Quest's five `printf` traces go through `debug(1, ...)`, which is off unless debugging is turned on |
 | `src/common/math.h`, `src/audio/rate.h`, `src/engines/agi/graphics.cpp` | `register` taken out of declarations (C++17 doesn't allow it; clang stops on it) |
 

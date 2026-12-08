@@ -132,6 +132,8 @@ extern MidiPlayer *MidiPlayer_Midi_create(SciVersion version);
 extern MidiPlayer *MidiPlayer_Fb01_create(SciVersion version);
 extern MidiPlayer *MidiPlayer_FMTowns_create(SciVersion version);
 #ifdef PARROTCART
+// the cart's driver for MIDI to a computer (the plugin's sound.cpp)
+MidiDriver *cartMidiOutDriver();
 extern MidiPlayer *MidiPlayer_Cart_create(SciVersion version);
 #endif
 

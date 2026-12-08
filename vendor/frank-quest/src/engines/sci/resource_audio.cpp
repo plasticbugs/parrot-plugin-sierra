@@ -770,8 +770,8 @@ SoundResource::Track *SoundResource::getTrackByType(byte type) {
 	}
 #ifdef PARROTCART
 	// no track for the cart's PSG: another device's, its notes shared out over the three tones
-	extern const byte g_cartTrackFallback[];
-	for (const byte *t = g_cartTrackFallback; *t != 0xFF; t++)
+	extern const byte *g_cartTracks;
+	for (const byte *t = g_cartTracks; *t != 0xFF; t++)
 		for (int trackNr = 0; trackNr < _trackCount; trackNr++)
 			if (_tracks[trackNr].type == *t && _tracks[trackNr].digitalChannelNr == -1)
 				return &_tracks[trackNr];

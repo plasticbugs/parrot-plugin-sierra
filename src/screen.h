@@ -65,6 +65,21 @@ void screen_print(int col, int row, const char *s, uint8_t fg, uint8_t bg);
 void screen_overlay(int row, const char *s, int sel0, int sel1, uint8_t fg, uint8_t bg, uint8_t sfg, uint8_t sbg);
 void screen_overlay_off(void);                  // the game's picture there again (at the next screen_convert)
 
+// The 1:1 view: 256 x 192 of the 320 x 200 picture, from column x and line
+// y, unscaled (SCI's small text); off: the whole picture, 3/4 wide
+void screen_view(bool on, int x, int y);
+bool screen_view_on(void);
+int screen_view_x(void);
+int screen_view_y(void);
+
+// A list with samples, back to back (screen.c): SCR_PCM_N samples of nb
+// PSG bytes each; then, once they stop, screen_list_quiet's short list
+#define SCR_PCM_N 100
+#define SCR_PCM_LIST_T 59760u           // a list's commands (cycles)
+#define SCR_PCM_PERIOD_T (SCR_PCM_LIST_T + 354u + 105u)   // and the kernel's own: about 5,940 samples a second
+size_t screen_list_pcm(const uint8_t *samples, int nb, uint8_t *list);
+size_t screen_list_quiet(const uint8_t *psg, int npsg, uint8_t *list);
+
 #ifdef __cplusplus
 }
 #endif

@@ -35,15 +35,17 @@ endforeach()
 set_source_files_properties(${ENGINE_SRC} PROPERTIES COMPILE_OPTIONS "-w;-Os")
 
 add_executable(sierra src/cart.cpp src/sound.cpp src/saves.cpp src/stubs.cpp
-               src/screen.c src/chip.c src/cardfs.c src/heap.c
+               src/screen.c src/chip.c src/cardfs.c src/heap.c src/speechdac.c
                ${CMAKE_CURRENT_LIST_DIR}/lib/tms9918/mirror.c ${CMAKE_CURRENT_LIST_DIR}/lib/tms9918/tms.c
                ${ENGINE_SRC})
 set_source_files_properties(src/cart.cpp src/sound.cpp src/saves.cpp src/stubs.cpp
                             PROPERTIES COMPILE_OPTIONS "-Wno-unused-parameter;-Wno-missing-field-initializers")
 # the picture's hot code at -O2 (screen.c puts its own in RAM)
-set_source_files_properties(src/screen.c ${CMAKE_CURRENT_LIST_DIR}/lib/tms9918/mirror.c ${CMAKE_CURRENT_LIST_DIR}/lib/tms9918/tms.c
+set_source_files_properties(src/screen.c src/speechdac.c ${CMAKE_CURRENT_LIST_DIR}/lib/tms9918/mirror.c ${CMAKE_CURRENT_LIST_DIR}/lib/tms9918/tms.c
                             PROPERTIES COMPILE_OPTIONS "-O2")
-parrotcart_frames(sierra)           # a list every TV frame: the frame kernel
+# a list every TV frame (the frame kernel); while digital sound plays with a
+# computer on the USB port, lists back to back (screen.c)
+parrotcart_frames(sierra BACK_TO_BACK)
 target_include_directories(sierra PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src)
 target_include_directories(sierra SYSTEM PRIVATE ${CMAKE_CURRENT_LIST_DIR}/vendor/frank-quest/src
                            ${CMAKE_CURRENT_LIST_DIR}/vendor/frank-quest/src/engines)
@@ -59,11 +61,13 @@ target_compile_options(sierra PRIVATE -fmacro-prefix-map=${CMAKE_CURRENT_LIST_DI
 # TinyUSB's interrupt handlers in SRAM: the engine runs from flash, and a
 # handler there would wait on the XIP cache
 target_compile_definitions(sierra PRIVATE PICO_RP2040_USB_FAST_IRQ=1)
+# MIDI out's queue: an MT-32 set-up's SysEx (several KB) at once
+target_compile_definitions(sierra PRIVATE CVUSB_MIDI_OUT_QUEUE=16384)
 
 # The features (docs/features.md): a USB keyboard, mouse and pads through a
 # powered hub; MIDI out to a computer; the PSRAM (the engine's heap); the card.
 cvcart_features(sierra PADS KEYBOARD MOUSE MIDI_OUT PSRAM CARD)
 
-cvcart_plugin(sierra ID parrotcart.sierra NAME "Sierra" VERSION 0.1.0 BY "Parrot Cart"
+cvcart_plugin(sierra ID parrotcart.sierra NAME "Sierra" VERSION 0.2.0 BY "Parrot Cart"
               ICON src/icon.txt README README.md FILE SIERRA.CVP XIP
               HOME /SIERRA OPENS .map .0 FILE_ICON src/file_icon.txt)

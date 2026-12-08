@@ -291,7 +291,10 @@ sierra_sim() {
     old_ifs=$IFS; IFS=$nl
     for p in $pats; do
         IFS=$old_ifs
-        grep -qE -- "$p" "$o/all.txt" || { echo "  FAIL: no line matches: $p"; ok=0; }
+        case $p in
+            !*) ! grep -qE -- "${p#!}" "$o/all.txt" || { echo "  FAIL: a line matches: ${p#!}"; ok=0; } ;;
+            *) grep -qE -- "$p" "$o/all.txt" || { echo "  FAIL: no line matches: $p"; ok=0; } ;;
+        esac
     done
     IFS=$old_ifs
     if [ $ok = 1 ]; then echo "  ok: $(grep -o 'note "[^"]*"' "$o/out.txt" | tail -1)"; else status=1; fi
@@ -319,8 +322,13 @@ if wanted sierra-game; then
     open=$(cd "$out/game-card/SIERRA/GAME" && ls | grep -i -m1 -E '^resource\.map$|vol\.0$') || open=
     if [ -z "$open" ]; then echo "sierra-game: no RESOURCE.MAP or VOL.0 in $SIERRA_GAME"; status=1
     else
+        # with a computer on the USB port (the simulator's default): an SCI
+        # game's music goes to it as MIDI (" M" in the note), and its digital
+        # sound to the PSG in lists back to back; then with none (a hub)
         sierra_sim sierra-game 'note "(AGI|SCI) [0-9]+\.[0-9]/s' -- --card "$out/game-card" \
             --open "/SIERRA/GAME/$open" --ms 30000 --script "14000:joy=fire 14200:joy= 18000:joy=fire 18200:joy="
+        sierra_sim sierra-game-hub 'note "(AGI|SCI) [0-9]+\.[0-9]/s[^"]*v[0-9]+"' '!MIDI bytes|back to back' -- --card "$out/game-card" \
+            --open "/SIERRA/GAME/$open" --ms 20000 --usb host
     fi
   fi
 fi

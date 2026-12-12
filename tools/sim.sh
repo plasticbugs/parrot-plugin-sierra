@@ -4,7 +4,7 @@
 # (vendor/frank-quest-sources.txt) and definitions as CMakeLists.txt has
 # them. For example:
 #
-#   tools/sim.sh --card ~/sierra-card --open "/SIERRA/KQ1/VOL.0"
+#   tools/sim.sh --card ~/sierra-card --open "/Sierra/KQ1/VOL.0"
 #   tools/sim.sh --headless --ms 20000 --card DIR --open PATH --shot kq1.png
 #
 # The simulator copies what the plugin writes (its saves) back into the

@@ -135,10 +135,10 @@ if wanted sierra; then
     expect 'note "Sierra: open a game.s file"'
 fi
 if wanted sierra-nogame; then
-    rm -rf "$out/nogame-card"; mkdir -p "$out/nogame-card/SIERRA/NOGAME"
-    printf 'not a game\n' >"$out/nogame-card/SIERRA/NOGAME/RESOURCE.MAP"
+    rm -rf "$out/nogame-card"; mkdir -p "$out/nogame-card/Sierra/No game"
+    printf 'not a game\n' >"$out/nogame-card/Sierra/No game/RESOURCE.MAP"
     # shellcheck disable=SC2086
-    run sierra-nogame "$kit/src" $sierra_build --card "$out/nogame-card" --open /SIERRA/NOGAME/RESOURCE.MAP --ms 6000
+    run sierra-nogame "$kit/src" $sierra_build --card "$out/nogame-card" --open "/Sierra/No game/RESOURCE.MAP" --ms 6000
     expect 'note "Sierra: (no game found|detectSciVersion)'
 fi
 # ---- the examples ----

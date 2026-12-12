@@ -6,11 +6,11 @@ The games aren't included. Use your own copies.
 
 ## Putting games on the card
 
-Each game goes in a folder of its own, with all its files, as they came on its disks. `/SIERRA` is the plugin's home folder:
+Each game goes in a folder of its own, with all its files, as they came on its disks. `/Sierra` is the plugin's home folder:
 
 ```
-/SIERRA/KQ1/VOL.0, VOL.1, VOL.2, LOGDIR, PICDIR, VIEWDIR, SNDDIR, WORDS.TOK, OBJECT ...
-/SIERRA/KQ5/RESOURCE.MAP, RESOURCE.000, RESOURCE.001 ...
+/Sierra/KQ1/VOL.0, VOL.1, VOL.2, LOGDIR, PICDIR, VIEWDIR, SNDDIR, WORDS.TOK, OBJECT ...
+/Sierra/KQ5/RESOURCE.MAP, RESOURCE.000, RESOURCE.001 ...
 ```
 
 In the menu, open the game's `VOL.0` (AGI games; for some it's `KQ4VOL.0` or `GRVOL.0`) or its `RESOURCE.MAP` (SCI games).
@@ -85,4 +85,4 @@ cmake -B build -G Ninja -DPICO_SDK_PATH=$HOME/pico-sdk
 ninja -C build
 ```
 
-makes `build/SIERRA.CVP`. `tools/sim.sh --card FOLDER --open /SIERRA/KQ1/VOL.0` plays a game in the kit's simulator, and `test/run.sh sierra sierra-nogame sierra-game` checks it (`SIERRA_GAME=folder` names a game of yours for the last one). The kit's `docs/` folder has the rest.
+makes `build/SIERRA.CVP`. `tools/sim.sh --card FOLDER --open /Sierra/KQ1/VOL.0` plays a game in the kit's simulator, and `test/run.sh sierra sierra-nogame sierra-game` checks it (`SIERRA_GAME=folder` names a game of yours for the last one). The kit's `docs/` folder has the rest.

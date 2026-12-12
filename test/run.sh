@@ -305,30 +305,30 @@ if wanted sierra; then
     sierra_sim sierra 'note "Sierra: open a game.s file"' -- --ms 2000
 fi
 if wanted sierra-nogame; then
-    rm -rf "$out/nogame-card"; mkdir -p "$out/nogame-card/SIERRA/NOGAME"
-    printf 'not a game\n' >"$out/nogame-card/SIERRA/NOGAME/RESOURCE.MAP"
+    rm -rf "$out/nogame-card"; mkdir -p "$out/nogame-card/Sierra/No game"
+    printf 'not a game\n' >"$out/nogame-card/Sierra/No game/RESOURCE.MAP"
     sierra_sim sierra-nogame 'note "Sierra: (no game found|detectSciVersion)' -- \
-        --card "$out/nogame-card" --open /SIERRA/NOGAME/RESOURCE.MAP --ms 6000
+        --card "$out/nogame-card" --open "/Sierra/No game/RESOURCE.MAP" --ms 6000
 fi
 # A game of your own: SIERRA_GAME=folder (with its VOL.0 or RESOURCE.MAP)
-# goes on a card folder as /SIERRA/GAME and runs for 30 seconds of the
+# goes on a card folder as "/Sierra/A game" and runs for 30 seconds of the
 # console's time, fire pressed now and then: it must start and count its
 # game cycles in its note
 if wanted sierra-game; then
   if [ -z "${SIERRA_GAME:-}" ]; then echo "sierra-game: skipped (SIERRA_GAME isn't set)"
   else
-    rm -rf "$out/game-card"; mkdir -p "$out/game-card/SIERRA/GAME"
-    cp "$SIERRA_GAME"/* "$out/game-card/SIERRA/GAME/" 2>/dev/null || true   # (its files only)
-    open=$(cd "$out/game-card/SIERRA/GAME" && ls | grep -i -m1 -E '^resource\.map$|vol\.0$') || open=
+    rm -rf "$out/game-card"; mkdir -p "$out/game-card/Sierra/A game"
+    cp "$SIERRA_GAME"/* "$out/game-card/Sierra/A game/" 2>/dev/null || true   # (its files only)
+    open=$(cd "$out/game-card/Sierra/A game" && ls | grep -i -m1 -E '^resource\.map$|vol\.0$') || open=
     if [ -z "$open" ]; then echo "sierra-game: no RESOURCE.MAP or VOL.0 in $SIERRA_GAME"; status=1
     else
         # with a computer on the USB port (the simulator's default): an SCI
         # game's music goes to it as MIDI (" M" in the note), and its digital
         # sound to the PSG in lists back to back; then with none (a hub)
         sierra_sim sierra-game 'note "(AGI|SCI) [0-9]+\.[0-9]/s' -- --card "$out/game-card" \
-            --open "/SIERRA/GAME/$open" --ms 30000 --script "14000:joy=fire 14200:joy= 18000:joy=fire 18200:joy="
+            --open "/Sierra/A game/$open" --ms 30000 --script "14000:joy=fire 14200:joy= 18000:joy=fire 18200:joy="
         sierra_sim sierra-game-hub 'note "(AGI|SCI) [0-9]+\.[0-9]/s[^"]*v[0-9]+"' '!MIDI bytes|back to back' -- --card "$out/game-card" \
-            --open "/SIERRA/GAME/$open" --ms 20000 --usb host
+            --open "/Sierra/A game/$open" --ms 20000 --usb host
     fi
   fi
 fi

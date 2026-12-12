@@ -70,4 +70,4 @@ cvcart_features(sierra PADS KEYBOARD MOUSE MIDI_OUT PSRAM CARD)
 
 cvcart_plugin(sierra ID parrotcart.sierra NAME "Sierra" VERSION 0.2.0 BY "Parrot Cart"
               ICON src/icon.txt README README.md FILE SIERRA.CVP XIP
-              HOME /SIERRA OPENS .map .0 FILE_ICON src/file_icon.txt)
+              HOME /Sierra OPENS .map .0 FILE_ICON src/file_icon.txt)

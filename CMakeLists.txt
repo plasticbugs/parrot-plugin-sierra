@@ -68,6 +68,6 @@ target_compile_definitions(sierra PRIVATE CVUSB_MIDI_OUT_QUEUE=16384)
 # powered hub; MIDI out to a computer; the PSRAM (the engine's heap); the card.
 cvcart_features(sierra PADS KEYBOARD MOUSE MIDI_OUT PSRAM CARD)
 
-cvcart_plugin(sierra ID parrotcart.sierra NAME "Sierra" VERSION 0.2.0 BY "Parrot Cart"
+cvcart_plugin(sierra ID parrotcart.sierra NAME "Sierra" VERSION 0.2.1 BY "Parrot Cart"
               ICON src/icon.txt README README.md FILE SIERRA.CVP XIP
               HOME /Sierra OPENS .map .0 FILE_ICON src/file_icon.txt)

@@ -74,7 +74,11 @@ CabalFile *cabal_file_open(const char *path) {
     f->size = (uint32_t)e.size;
     f->buf_sec = ~0u;
     if (e.size) {
-        if (fs_open(&fs, &e) != FS_OK) {
+        // A file in more than FS_MAX_EXT pieces opens in fsro (fs.chain),
+        // with no table of runs to copy: fs_lba follows the FAT, with fs's
+        // one place in it. This keeps a table per open file, so it doesn't
+        // open such a file, as before fsro opened them.
+        if (fs_open(&fs, &e) != FS_OK || fs.chain) {
             free(f);
             return NULL;
         }

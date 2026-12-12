@@ -1,3 +1,9 @@
+# Sierra 0.2.1
+
+- The Switch 2 Pro Controller works, plugged in with a cable.
+- New USB pads work as soon as the cart's firmware knows them (firmware 1.17 and later), without a new version of this plugin.
+- When the cart's light is turned off in the menu (firmware 1.18), it stays off while you play.
+
 # Sierra 0.2.0
 
 - With a computer on the USB port, SCI games send their Roland MT-32 music, with the game's instruments and its MT-32 display message, for Parrot Cart MIDI. A game with only General MIDI music sends that.

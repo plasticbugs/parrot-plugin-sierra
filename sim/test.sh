@@ -129,6 +129,10 @@ done
 for f in $(grep '^src/' "$kit/vendor/frank-quest-sources.txt"); do
     sierra_build="$sierra_build --vendor ../vendor/frank-quest/$f"
 done
+# Visual C++ can't build the engines as vendor/frank-quest has them (its
+# __cplusplus says C++98, so scummsys.h asks for a c++11-compat.h that
+# isn't there): on Windows the Sierra runs are left out.
+if [ $windows = 1 ]; then echo "(the Sierra runs are left out on Windows: Visual C++ can't build the engines)"; ONLY=none; fi
 if wanted sierra; then
     # shellcheck disable=SC2086
     run sierra "$kit/src" $sierra_build --ms 2000

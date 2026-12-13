@@ -7,6 +7,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+// cvsd.h checks sizes with C11's _Static_assert: C++ gets static_assert
+// when its headers don't give that name (glibc; newlib and the Mac's do)
+#if defined(__cplusplus) && !defined(_Static_assert)
+#define _Static_assert static_assert
+#endif
 #include "cvsd.h"                   // and ../sdplayer/fsro.h
 
 #ifdef __cplusplus

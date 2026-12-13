@@ -37,11 +37,8 @@ jobs:
             ninja -C build-examples
           fi
 
-      - name: Run them on the console's model
-        run: |
-          # (MAME needs a BIOS: not here. Sierra is C++, so its runs are the
-          # simulator's: in the simulator job below)
-          NO_MAME=1 test/run.sh sierra sierra-nogame
+      # (The console's model runs: Sierra is C++, so they're the simulator's,
+      # in the simulator job below, which has SDL3. MAME needs a BIOS: not here.)
 
       - name: lib/'s smoke tests (the MAME cores and helpers)
         run: lib/test.sh

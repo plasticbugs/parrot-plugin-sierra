@@ -8,7 +8,7 @@
 # King's Quest V (the floppy version, its MT-32 music to a computer) in the
 # simulator, from a cold start to the end of the owl's talk (330 s; the talk
 # is 160 to 300 s). Twice: as this tree has it, and as 0.2.1 had it (BEFORE,
-# default afea00a, with hooks-0.2.1.patch: the same records, the music sent
+# default fde8541, with hooks-0.2.1.patch: the same records, the music sent
 # as 0.2.1 sent it). From 155 s on, the engine is kept away from service()
 # (src/testhooks.c):
 #   none     not at all
@@ -29,7 +29,7 @@ here=$(cd "$(dirname "$0")/../.." && pwd)
 kq5=${KQ5:?KQ5=the King\'s Quest V folder, with its RESOURCE.MAP}
 out=${OUT:-${TMPDIR:-/tmp}/sierra-midisteady}
 out=${out%/}
-before=${BEFORE:-afea00a}
+before=${BEFORE:-fde8541}
 x=${CART_X:-150}
 lead=$(sed -n 's/^#define MIDI_LEAD_MS \([0-9]*\).*/\1/p' "$here/src/sound.cpp")
 mkdir -p "$out"

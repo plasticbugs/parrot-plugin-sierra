@@ -1,20 +1,11 @@
-# Sierra 0.2.2
+The first release. Sierra plays Sierra's AGI and SCI adventure games, such as King's Quest 1 to 6, Space Quest 1 to 4, Police Quest, Leisure Suit Larry 1 to 5 and Gold Rush. It runs ScummVM's AGI and SCI engines on the cart. SCI32 games, such as King's Quest 7, aren't supported.
 
-- Music over MIDI keeps its timing when the game is busy, as when characters talk. It now plays 0.15 seconds after the picture.
+- No games come with it. Put each game in a folder of its own in `/Sierra` on the card, with all its files, and open its `VOL.0` (AGI games) or `RESOURCE.MAP` (SCI games) in the menu.
+- Play with the controller, a USB keyboard and mouse, or a USB pad. The keypad has the game's keys, and keypad * types words with the controller.
+- The music plays on the console's sound chip, from the parts the games wrote for the PCjr and Tandy.
+- With a computer running Parrot Cart MIDI on the USB port, SCI games send it their MT-32 music and play their sampled sound effects on the sound chip. The music plays 0.15 seconds after the picture, so it keeps its timing when the game is busy.
+- SCI games show text boxes at full size, so small text can be read. Keypad 3 swaps that view and the whole picture.
+- The games save with their own save screens, in the game's folder.
+- The Switch 2 Pro Controller works, plugged in with a cable, and new USB pads work as soon as the cart's firmware knows them (firmware 1.17 and later).
 
-# Sierra 0.2.1
-
-- The Switch 2 Pro Controller works, plugged in with a cable.
-- New USB pads work as soon as the cart's firmware knows them (firmware 1.17 and later), without a new version of this plugin.
-- When the cart's light is turned off in the menu (firmware 1.18), it stays off while you play.
-
-# Sierra 0.2.0
-
-- With a computer on the USB port, SCI games send their Roland MT-32 music, with the game's instruments and its MT-32 display message, for Parrot Cart MIDI. A game with only General MIDI music sends that.
-- While a computer takes the music, SCI games' sampled sound effects play on the console's sound chip. The CD versions' speech should play the same way, but it hasn't been tried.
-- SCI games show text boxes and dialogs at full size, so small text can be read. Keypad 3 swaps that view and the whole picture, and 4 and 6 move it. With no box up, the full-size view follows the walker or the pointer.
-- Fixed: SCI1.1 games such as Leisure Suit Larry 6 read past the end of a string at their title screens.
-
-# Sierra 0.1.0
-
-The first version: Sierra's AGI and SCI games (SCI0, SCI1 and SCI1.1) on the cart, with the controller, a USB keyboard and mouse, music on the console's sound chip, MIDI out to a computer in SCI games, and saves on the card.
+Source: https://github.com/plasticbugs/parrot-plugin-sierra/tree/v0.2.2

@@ -2,7 +2,7 @@
 # tools/midisteady/psgsame.sh GAME_DIR FILE [GAME_DIR FILE ...] -- the
 # sound without a computer is the same as before: each game in the
 # simulator with a hub on the USB port (--usb host: no MIDI, the music on
-# the PSG), in this tree and in BEFORE (default afea00a, 0.2.1), for MS ms
+# the PSG), in this tree and in BEFORE (default fde8541, 0.2.1), for MS ms
 # (default 120000) from a cold start. The lists the console was sent
 # (lists.bin) and the sound (--wav) must be the same, byte for byte. With
 # SCRIPT, the simulator's --script (a USB keyboard's keydown=, a mouse's
@@ -15,7 +15,7 @@ set -e
 here=$(cd "$(dirname "$0")/../.." && pwd)
 out=${OUT:-${TMPDIR:-/tmp}/sierra-psgsame}
 out=${out%/}
-before=${BEFORE:-afea00a}
+before=${BEFORE:-fde8541}
 ms=${MS:-120000}
 mkdir -p "$out"
 

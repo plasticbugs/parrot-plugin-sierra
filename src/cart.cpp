@@ -37,6 +37,13 @@
 #include "pico/stdlib.h"
 #include "hardware/watchdog.h"
 
+// The SDK's headers check sizes with C11's _Static_assert. Newlib's and
+// the Mac's headers give C++ the same name; glibc's don't (the console's
+// model and the simulator, on Linux).
+#ifndef _Static_assert
+#define _Static_assert static_assert
+#endif
+
 extern "C" {
 #include "cvdiag.h"
 #include "cvframes.h"
@@ -1066,6 +1073,11 @@ static void conf_setup(const GameDescriptor &g) {
 	ConfMan.set("render_mode", "");
 }
 
+#if !(defined(PICO_ON_DEVICE) && PICO_ON_DEVICE) && defined(__GNUC__)
+// ScummVM keeps its engines in a list of Plugin pointers and reads them
+// as PluginSubclass<MetaEngine>, which UBSan's vptr check reports
+__attribute__((no_sanitize("vptr")))
+#endif
 static void __attribute__((noreturn)) run_engine(void) {
 	cvd_stage(4);
 	g_system = g_cart = new OSystem_Cart();

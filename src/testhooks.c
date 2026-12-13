@@ -34,9 +34,14 @@ static FILE *stretch_log, *stamp_log;
 static uint64_t out_ns;
 
 static uint64_t cpu_ns(void) {
+#ifdef CLOCK_THREAD_CPUTIME_ID
     struct timespec t;
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
     return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
+#else
+    // (Visual C++ has no thread CPU clock: the process's, from clock())
+    return (uint64_t)clock() * (1000000000u / CLOCKS_PER_SEC);
+#endif
 }
 
 static void setup(void) {

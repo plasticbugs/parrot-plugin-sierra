@@ -28,7 +28,9 @@
 extern "C" {
 #include "chip.h"
 #include "cvusb.h"
+#include "midiq.h"
 }
+#include "testhooks.h"
 
 // A computer on the cart's USB port (the mode is chosen before the engine
 // starts): SCI's music goes to it as MIDI, for an MT-32 there, instead of
@@ -36,22 +38,52 @@ extern "C" {
 static bool midi_out(void) { return cvusb_mode() == CVUSB_DEVICE; }
 bool cartsound_midi(void) { return midi_out(); }
 
-// MIDI bytes to the computer: its queue (CVUSB_MIDI_OUT_QUEUE) takes an
-// MT-32 set-up's SysEx; when it's full, a while for the computer to take some
-static uint32_t midi_waits, midi_lost;
-static void midi_send(const uint8_t *m, uint32_t n) {
-	if (cvusb_midi_send(m, n)) return;
-	midi_waits++;
-	const uint32_t t0 = time_us_32();
-	while (!cvusb_midi_send(m, n)) {
-		if (time_us_32() - t0 > 100000) {   // (no computer taking it)
-			midi_lost++;
-			return;
-		}
-		cvusb_task();
-	}
+// MIDI to the computer. The songs' timer (CartPsgDriver's, every TICK_US)
+// runs only when the engine calls the OSystem, and when it has been away a
+// while the timer manager makes up each period it missed, all at once: the
+// notes of up to the whole stretch would go out together. So each message
+// is queued with the time it was meant for (CartPsgDriver::stamp()), and
+// cart.cpp's tick sends it MIDI_LEAD_MS after that time: the music keeps its
+// timing while the engine's stretches are shorter than the lead, and is
+// heard that much after the picture (the samples on the PSG don't move).
+#define MIDI_LEAD_MS 150
+static uint8_t mq_buf[16384];           // (a power of 2) KQ5's MT-32 set-up and more
+static midiq_t mq;
+
+void cartsound_midi_start(void) { midiq_init(&mq, mq_buf, sizeof mq_buf); }
+uint32_t cartsound_midi_lost(void) { return mq.dropped; }
+uint32_t cartsound_midi_late_max(void) { return mq.late_max; }
+
+static void midi_send(uint32_t stamp, const uint8_t *m, uint32_t n) {
+#if !(defined(PICO_ON_DEVICE) && PICO_ON_DEVICE)
+	test_midi_made(stamp, m, n, false);
+#endif
+	midiq_push(&mq, stamp, m, n);
 }
-uint32_t cartsound_midi_lost(void) { return midi_lost; }
+static void midi_sysex(uint32_t stamp, const uint8_t *body, uint32_t n) {
+#if !(defined(PICO_ON_DEVICE) && PICO_ON_DEVICE)
+	test_midi_made(stamp, body, n, true);
+#endif
+	midiq_push_sysex(&mq, stamp, body, n);
+}
+
+// into cvusb's queue (CVUSB_MIDI_OUT_QUEUE), which takes a piece whole or not
+// at all: 64 bytes at most at a time, so that a long SysEx fits in pieces
+static uint32_t to_usb(const uint8_t *b, uint32_t n, void *ctx) {
+	(void)ctx;
+	uint32_t took = 0;
+	while (took < n) {
+		const uint32_t k = n - took < 64 ? n - took : 64;
+		if (!cvusb_midi_send(b + took, k)) break;
+		took += k;
+	}
+	return took;
+}
+
+void cartsound_midi_task(uint32_t now_us) {
+	midiq_send(&mq, now_us, MIDI_LEAD_MS * 1000u, to_usb, NULL);
+	cvusb_task();                       // TinyUSB: what's in cvusb's queue to the computer
+}
 
 #include "common/scummsys.h"
 #include "common/system.h"
@@ -241,14 +273,7 @@ public:
 	bool _midiOut = false;              // to the computer (midi_out())
 	bool _psgOff = false;               // and not to the PSG
 	void sysEx(const byte *msg, uint16 len) {
-		if (!_midiOut) return;
-		uint8_t *b = (uint8_t *)malloc(len + 2u);
-		if (!b) return;
-		b[0] = 0xF0;
-		memcpy(b + 1, msg, len);
-		b[len + 1] = 0xF7;
-		midi_send(b, len + 2u);
-		free(b);
+		if (_midiOut) midi_sysex(stamp(), msg, len);
 	}
 	CartPsgDriver() {
 		for (int i = 0; i < 256; i++) {
@@ -268,6 +293,8 @@ public:
 		if (_open) return MERR_ALREADY_OPEN;
 		reset();
 		_open = true;
+		// the timer manager's first period: its getMillis() now, and TICK_US
+		if (_midiOut) _due = (uint32_t)(time_us_64() / 1000) * 1000u + TICK_US;
 		g_system->getTimerManager()->installTimerProc(timerCb, TICK_US, this, "cartpsg");
 		return 0;
 	}
@@ -300,7 +327,7 @@ public:
 		const uint8 st = b & 0xF0, ch = b & 15, a = (b >> 8) & 0x7F, v = (b >> 16) & 0x7F;
 		if (_midiOut && st >= 0x80 && st < 0xF0) {
 			const uint8_t m[3] = {(uint8_t)b, a, v};
-			midi_send(m, st == 0xC0 || st == 0xD0 ? 2 : 3);
+			midi_send(stamp(), m, st == 0xC0 || st == 0xD0 ? 2 : 3);
 		}
 		if (_psgOff) return;
 		switch (st) {
@@ -333,6 +360,17 @@ public:
 		}
 	}
 
+	// When the message being sent now was meant for (time_us_32()'s us): from
+	// the timer, its period's due time (the timer manager calls it once for
+	// each period, late ones too); from the engine, now, or while the timer
+	// is behind, the first period still to run, since the engine's stretch
+	// began before it (the periods' messages that follow keep their times)
+	uint32_t stamp() const {
+		if (_inTimer) return _due;
+		const uint32_t now = time_us_32();
+		return _open && (int32_t)(_due - now) < 0 ? _due : now;
+	}
+
 	// every TICK_US: the song's timer, and the drums' fade
 	void tick() {
 		if (_timerProc) _timerProc(_timerParam);
@@ -359,8 +397,16 @@ private:
 	bool _open = false;
 	void *_timerParam = 0;
 	Common::TimerManager::TimerProc _timerProc = 0;
+	uint32_t _due = 0;                  // the next period's due time (MIDI out)
+	bool _inTimer = false;
 
-	static void timerCb(void *p) { static_cast<CartPsgDriver *>(p)->tick(); }
+	static void timerCb(void *p) {
+		CartPsgDriver *d = static_cast<CartPsgDriver *>(p);
+		d->_inTimer = true;
+		d->tick();
+		d->_inTimer = false;
+		d->_due += TICK_US;
+	}
 
 	void reset() {
 		memset(_voice, 0, sizeof _voice);

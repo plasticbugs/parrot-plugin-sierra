@@ -58,6 +58,7 @@ extern "C" {
 #include "saves.h"
 #include "sound.h"
 #include "speechdac.h"
+#include "testhooks.h"
 
 #include "common/scummsys.h"
 #include "common/system.h"
@@ -167,7 +168,7 @@ static bool frame_step(void) {
 	const uint32_t t = time_us_32();
 	cvf_task(t);                        // RESET: back to the menu (doesn't return)
 	watchdog_update();
-	cvusb_task();
+	if (!midi_on) cvusb_task();         // (with a computer on the port, the tick's)
 	publish();
 	if (list_pending) return false;
 	const uint32_t f = cvf_frames();
@@ -178,6 +179,9 @@ static bool frame_step(void) {
 	return true;
 }
 
+// With a computer on the USB port, every TICK_US from a timer's interrupt:
+// the MIDI that's due, and all of the USB's work (cartsound_midi_task()).
+//
 // While samples play, every TICK_US from a timer's interrupt: a list the
 // engine hasn't come to TICK_LATE_US after the last began gets built here,
 // from the samples the mixer made ahead (SPEECH_LEAD_MS), as the SCUMM
@@ -188,6 +192,7 @@ static repeating_timer_t tick_timer;
 static uint32_t tick_lists;             // lists the timer built
 static bool tick(repeating_timer_t *) {
 	static uint32_t f_seen, t_seen;
+	if (midi_on) cartsound_midi_task(time_us_32());
 	if (!last_pcm || busy_lists) return true;
 	publish();
 	if (list_pending) return true;
@@ -614,7 +619,10 @@ void OSystem_Cart::remakeCursor() {
 }
 
 // the menu's bottom line, should RESET come: pictures a second, the heap
-// in MB, the engine's stack at its deepest in KB, and the saves made
+// in MB, the engine's stack at its deepest in KB, and the saves made; with
+// a computer on the USB port (SCI), M ("M!" once a MIDI message was
+// dropped) and the most a MIDI message went out after its time and the
+// lead since the start, in ms (0 or 1: the lead covered every stretch)
 uint32 g_cartCycles;                // the engines count their cycles here (vendor/VENDORED.md)
 
 static void update_note(uint32_t now) {
@@ -624,10 +632,13 @@ static void update_note(uint32_t now) {
 	const unsigned per_s = (unsigned)((uint64_t)(g_cartCycles - cycles_last) * 10000000u / (now - t_last));
 	uint32_t written, failed;
 	cartsaves_counts(&written, &failed);
-	snprintf(note, sizeof note, "%s %u.%u/s %u.%uM s%uK v%u%s%s", engine_kind == 2 ? "SCI" : "AGI", MIN(per_s, 999u) / 10, per_s % 10,
+	char midi[16] = "";
+	if (midi_on && engine_kind == 2)
+		snprintf(midi, sizeof midi, " M%s%u", cartsound_midi_lost() ? "!" : "", (unsigned)MIN<uint32_t>(cartsound_midi_late_max() / 1000, 99u));
+	snprintf(note, sizeof note, "%s %u.%u/s %u.%uM s%uK v%u%s%.5s", engine_kind == 2 ? "SCI" : "AGI", MIN(per_s, 999u) / 10, per_s % 10,
 	         (unsigned)(heap_used() >> 20) % 10, (unsigned)(heap_used() % 1048576 / 104858) % 10,
 	         (unsigned)MIN<uint32_t>((cvd_stack_used() + 1023) / 1024, 999u), (unsigned)MIN<uint32_t>(written, 99u),
-	         failed ? "!" : "", midi_on && engine_kind == 2 ? (cartsound_midi_lost() ? " M!" : " M") : "");
+	         failed ? "!" : "", midi);
 	cvf_note(note);
 	t_last = now;
 	cycles_last = g_cartCycles;
@@ -638,6 +649,9 @@ static void update_note(uint32_t now) {
 void OSystem_Cart::service() {
 	if (in_service) return;
 	in_service = true;
+#if !(defined(PICO_ON_DEVICE) && PICO_ON_DEVICE)
+	test_service_in();                  // (tools/midisteady: the engine kept away)
+#endif
 	const uint32_t now = time_us_32();
 #ifdef SIERRA_PROFILE
 	if (prof_out) prof_engine += prof_now() - prof_out;
@@ -700,6 +714,9 @@ void OSystem_Cart::service() {
 		}
 	}
 	frame_step();
+#if !(defined(PICO_ON_DEVICE) && PICO_ON_DEVICE)
+	test_service_out();
+#endif
 	in_service = false;
 #ifdef SIERRA_PROFILE
 	prof_out = prof_now();
@@ -1160,7 +1177,10 @@ int main(void) {
 	}
 	message("STARTING", "LOADING THE GAME", nullptr);
 	midi_on = cartsound_midi();
-	if (midi_on) add_repeating_timer_us(-TICK_US, tick, NULL, &tick_timer);
+	if (midi_on) {
+		cartsound_midi_start();
+		add_repeating_timer_us(-TICK_US, tick, NULL, &tick_timer);
+	}
 	watchdog_enable(WATCHDOG_MS, true);
 	run_on_engine_stack();
 }

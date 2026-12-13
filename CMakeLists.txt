@@ -35,7 +35,7 @@ endforeach()
 set_source_files_properties(${ENGINE_SRC} PROPERTIES COMPILE_OPTIONS "-w;-Os")
 
 add_executable(sierra src/cart.cpp src/sound.cpp src/saves.cpp src/stubs.cpp
-               src/screen.c src/chip.c src/cardfs.c src/heap.c src/speechdac.c
+               src/screen.c src/chip.c src/cardfs.c src/heap.c src/speechdac.c src/midiq.c
                ${CMAKE_CURRENT_LIST_DIR}/lib/tms9918/mirror.c ${CMAKE_CURRENT_LIST_DIR}/lib/tms9918/tms.c
                ${ENGINE_SRC})
 set_source_files_properties(src/cart.cpp src/sound.cpp src/saves.cpp src/stubs.cpp
@@ -61,13 +61,16 @@ target_compile_options(sierra PRIVATE -fmacro-prefix-map=${CMAKE_CURRENT_LIST_DI
 # TinyUSB's interrupt handlers in SRAM: the engine runs from flash, and a
 # handler there would wait on the XIP cache
 target_compile_definitions(sierra PRIVATE PICO_RP2040_USB_FAST_IRQ=1)
-# MIDI out's queue: an MT-32 set-up's SysEx (several KB) at once
-target_compile_definitions(sierra PRIVATE CVUSB_MIDI_OUT_QUEUE=16384)
+# MIDI out: the messages wait in sound.cpp's queue (src/midiq.c) until each
+# one's time, then go to cvusb's (CVUSB_MIDI_OUT_QUEUE), which a millisecond's
+# worth fills. TinyUSB sends up to 256 bytes (64 USB-MIDI packets) each time
+# its task runs, once a millisecond from cart.cpp's tick (64 bytes: 16).
+target_compile_definitions(sierra PRIVATE CVUSB_MIDI_OUT_QUEUE=1024 CFG_TUD_MIDI_TX_EPSIZE=256)
 
 # The features (docs/features.md): a USB keyboard, mouse and pads through a
 # powered hub; MIDI out to a computer; the PSRAM (the engine's heap); the card.
 cvcart_features(sierra PADS KEYBOARD MOUSE MIDI_OUT PSRAM CARD)
 
-cvcart_plugin(sierra ID parrotcart.sierra NAME "Sierra" VERSION 0.2.1 BY "Parrot Cart"
+cvcart_plugin(sierra ID parrotcart.sierra NAME "Sierra" VERSION 0.2.2 BY "Parrot Cart"
               ICON src/icon.txt README README.md FILE SIERRA.CVP XIP
               HOME /Sierra OPENS .map .0 FILE_ICON src/file_icon.txt)

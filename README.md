@@ -51,7 +51,7 @@ AGI games have no MT-32 music, so they always play on the console's sound chip.
 
 On the sound chip, the music comes from the parts the games wrote for the PCjr and Tandy, which have the same chip. When a song has no such part, its notes come from another one, three at a time.
 
-With a computer, SCI games send their Roland MT-32 music on a MIDI port called Sierra, with the instruments and the message the game sets up on the MT-32's display. A game with only General MIDI music sends that. The free Parrot Cart MIDI program plays it on an emulated MT-32: <https://github.com/plasticbugs/parrot-cart-midi/releases>. Plug the computer in before you start Sierra. The port does one job at a time, so while a computer takes the music, a keyboard or mouse can't be used.
+With a computer, SCI games send their Roland MT-32 music on a MIDI port called Sierra, with the instruments and the message the game sets up on the MT-32's display. A game with only General MIDI music sends that. The free Parrot Cart MIDI program plays it on an emulated MT-32: <https://github.com/plasticbugs/parrot-cart-midi/releases>. Plug the computer in before you start Sierra. The port does one job at a time, so while a computer takes the music, a keyboard or mouse can't be used. The music plays 0.15 seconds after the picture, so that it keeps its timing when the game is busy.
 
 The CD versions' speech is played the same way as sampled sound, but it hasn't been tried yet. Without a computer, the games show their lines as text.
 

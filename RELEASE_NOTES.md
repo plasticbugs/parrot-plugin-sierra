@@ -1,3 +1,7 @@
+# Sierra 0.2.2
+
+- Music over MIDI keeps its timing when the game is busy, as when characters talk. It now plays 0.15 seconds after the picture.
+
 # Sierra 0.2.1
 
 - The Switch 2 Pro Controller works, plugged in with a cable.

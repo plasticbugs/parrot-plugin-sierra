@@ -1,0 +1,100 @@
+--- a/src/cart.cpp
++++ b/src/cart.cpp
+@@ -58,6 +58,7 @@
+ #include "saves.h"
+ #include "sound.h"
+ #include "speechdac.h"
++#include "testhooks.h"
+ 
+ #include "common/scummsys.h"
+ #include "common/system.h"
+@@ -638,6 +639,9 @@
+ void OSystem_Cart::service() {
+ 	if (in_service) return;
+ 	in_service = true;
++#if !(defined(PICO_ON_DEVICE) && PICO_ON_DEVICE)
++	test_service_in();                  // (tools/midisteady: the engine kept away)
++#endif
+ 	const uint32_t now = time_us_32();
+ #ifdef SIERRA_PROFILE
+ 	if (prof_out) prof_engine += prof_now() - prof_out;
+@@ -700,6 +704,9 @@
+ 		}
+ 	}
+ 	frame_step();
++#if !(defined(PICO_ON_DEVICE) && PICO_ON_DEVICE)
++	test_service_out();
++#endif
+ 	in_service = false;
+ #ifdef SIERRA_PROFILE
+ 	prof_out = prof_now();
+--- a/src/sound.cpp
++++ b/src/sound.cpp
+@@ -29,6 +29,7 @@
+ #include "chip.h"
+ #include "cvusb.h"
+ }
++#include "testhooks.h"
+ 
+ // A computer on the cart's USB port (the mode is chosen before the engine
+ // starts): SCI's music goes to it as MIDI, for an MT-32 there, instead of
+@@ -240,8 +241,21 @@
+ public:
+ 	bool _midiOut = false;              // to the computer (midi_out())
+ 	bool _psgOff = false;               // and not to the PSG
++#if !(defined(PICO_ON_DEVICE) && PICO_ON_DEVICE)
++	// (tools/midisteady: when each message was meant for, as 0.2.2 stamps it)
++	uint32_t _due = 0;
++	bool _inTimer = false;
++	uint32_t stamp() const {
++		if (_inTimer) return _due;
++		const uint32_t now = time_us_32();
++		return _open && (int32_t)(_due - now) < 0 ? _due : now;
++	}
++#endif
+ 	void sysEx(const byte *msg, uint16 len) {
+ 		if (!_midiOut) return;
++#if !(defined(PICO_ON_DEVICE) && PICO_ON_DEVICE)
++		test_midi_made(stamp(), msg, len, true);
++#endif
+ 		uint8_t *b = (uint8_t *)malloc(len + 2u);
+ 		if (!b) return;
+ 		b[0] = 0xF0;
+@@ -268,6 +282,9 @@
+ 		if (_open) return MERR_ALREADY_OPEN;
+ 		reset();
+ 		_open = true;
++#if !(defined(PICO_ON_DEVICE) && PICO_ON_DEVICE)
++		if (_midiOut) _due = (uint32_t)(time_us_64() / 1000) * 1000u + TICK_US;
++#endif
+ 		g_system->getTimerManager()->installTimerProc(timerCb, TICK_US, this, "cartpsg");
+ 		return 0;
+ 	}
+@@ -300,6 +317,9 @@
+ 		const uint8 st = b & 0xF0, ch = b & 15, a = (b >> 8) & 0x7F, v = (b >> 16) & 0x7F;
+ 		if (_midiOut && st >= 0x80 && st < 0xF0) {
+ 			const uint8_t m[3] = {(uint8_t)b, a, v};
++#if !(defined(PICO_ON_DEVICE) && PICO_ON_DEVICE)
++			test_midi_made(stamp(), m, st == 0xC0 || st == 0xD0 ? 2 : 3, false);
++#endif
+ 			midi_send(m, st == 0xC0 || st == 0xD0 ? 2 : 3);
+ 		}
+ 		if (_psgOff) return;
+@@ -360,7 +380,17 @@
+ 	void *_timerParam = 0;
+ 	Common::TimerManager::TimerProc _timerProc = 0;
+ 
++#if !(defined(PICO_ON_DEVICE) && PICO_ON_DEVICE)
++	static void timerCb(void *p) {
++		CartPsgDriver *d = static_cast<CartPsgDriver *>(p);
++		d->_inTimer = true;
++		d->tick();
++		d->_inTimer = false;
++		d->_due += TICK_US;
++	}
++#else
+ 	static void timerCb(void *p) { static_cast<CartPsgDriver *>(p)->tick(); }
++#endif
+ 
+ 	void reset() {
+ 		memset(_voice, 0, sizeof _voice);

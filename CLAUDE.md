@@ -22,6 +22,8 @@ python3 tools/wavlevel.py cart.wav plugin.wav   # how loud, next to a cartridge 
 python3 tools/listlevel.py lists.bin             # how loud, without MAME's BIOS
 python3 tools/armcount/armcount.py bench.elf    # fast enough on the cart's M33 (docs/testing.md)
 python3 .claude/skills/parrot-cart-plugin/scripts/check-release.py         # before a release
+KQ5=DIR tools/midisteady/midisteady.sh       # MIDI's timing while the engine is busy (ROMDIR=: WAVs)
+tools/midisteady/psgsame.sh DIR RESOURCE.MAP # the sound without a computer, the same as 0.2.1
 ```
 
 ## Layout
